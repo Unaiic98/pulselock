@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PulseLock</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1f2328; background: #f6f8fa; }
+  h1 { margin-bottom: 0.2rem; }
+  .sub { color: #59636e; margin-top: 0; }
+  section { background: white; border: 1px solid #d1d9e0; border-radius: 10px; padding: 1rem 1.25rem; margin: 1.25rem 0; }
+  h2 { font-size: 1.1rem; margin-top: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+  th, td { text-align: left; padding: 0.4rem 0.5rem; border-bottom: 1px solid #eef1f4; }
+  th { color: #59636e; font-weight: 500; }
+  .etiqueta { padding: 2px 8px; border-radius: 6px; font-size: 0.85rem; }
+  .CORRECTO { background: #dafbe1; color: #116329; }
+  .INCORRECTO { background: #ffebe9; color: #a40e26; }
+  .BLOQUEO { background: #ffd8b5; color: #953800; }
+  .PRESENCIA { background: #ddf4ff; color: #0550ae; }
+  button { background: #1f6feb; color: white; border: 0; border-radius: 8px; padding: 0.6rem 1.2rem; font-size: 1rem; cursor: pointer; }
+  button:disabled { background: #8c959f; cursor: wait; }
+  .barra { height: 14px; background: #1f6feb; border-radius: 4px; }
+  #conclusion { margin-top: 0.8rem; font-weight: 500; }
+  .vacio { color: #59636e; }
+</style>
+</head>
+<body>
+<h1>PulseLock</h1>
+<p class="sub">Cerradura Morse con Raspberry Pi 5 · se actualiza sola cada 2 s</p>
+
+<section>
+  <h2>Auditoría de la clave (fuerza bruta)</h2>
+  <p>Prueba todas las claves Morse de hasta <b id="longitud">?</b> símbolos repartiendo el trabajo entre
+     1, 2 y 4 procesos, y mide cuánto se acelera. La cerradura sigue funcionando mientras tanto.</p>
+  <button id="auditar">Auditar contraseña</button>
+  <span id="estado-auditoria" class="vacio"></span>
+  <table id="tabla-auditoria" hidden>
+    <thead><tr><th>Procesos</th><th>Tiempo</th><th>Speedup</th><th>Eficiencia</th><th style="width:35%"></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div id="conclusion"></div>
+</section>
+
+<section>
+  <h2>Últimos intentos</h2>
+  <table>
+    <thead><tr><th>Fecha</th><th>Resultado</th><th>Símbolos</th></tr></thead>
+    <tbody id="intentos"><tr><td colspan="3" class="vacio">Cargando...</td></tr></tbody>
+  </table>
+</section>
+
+<script>
+async function pedir(url, opciones) {
+  const respuesta = await fetch(url, opciones);
+  return respuesta.json();
+}
+
+async function actualizarIntentos() {
+  const filas = await pedir("/api/intentos");
+  const cuerpo = document.getElementById("intentos");
+  if (filas.length === 0) {
+    cuerpo.innerHTML = '<tr><td colspan="3" class="vacio">Todavía no hay intentos</td></tr>';
+    return;
+  }
+  cuerpo.innerHTML = filas.map(f =>
+    `<tr><td>${f.fecha}</td><td><span class="etiqueta ${f.resultado}">${f.resultado}</span></td><td>${f.longitud}</td></tr>`
+  ).join("");
+}
+
+async function actualizarAuditoria() {
+  const a = await pedir("/api/auditoria");
+  document.getElementById("longitud").textContent = a.longitud;
+  const boton = document.getElementById("auditar");
+  const estado = document.getElementById("estado-auditoria");
+  const tabla = document.getElementById("tabla-auditoria");
+  const conclusion = document.getElementById("conclusion");
+
+  boton.disabled = a.estado === "en curso";
+  estado.textContent = a.estado === "en curso" ? `  Auditando con ${a.nucleos} núcleos...` : "";
+  if (a.estado === "error") estado.textContent = "  Error: " + a.error;
+
+  tabla.hidden = a.filas.length === 0;
+  const maximo = Math.max(...a.filas.map(f => f.speedup), 1);
+  tabla.querySelector("tbody").innerHTML = a.filas.map(f =>
+    `<tr><td>${f.procesos}</td><td>${f.tiempo.toFixed(2)} s</td><td>${f.speedup.toFixed(2)}x</td>
+     <td>${Math.round(f.eficiencia * 100)} %</td>
+     <td><div class="barra" style="width:${100 * f.speedup / maximo}%"></div></td></tr>`
+  ).join("");
+
+  conclusion.textContent = "";
+  if (a.estado === "terminada" && a.filas.length) {
+    const ultima = a.filas[a.filas.length - 1];
+    conclusion.textContent = ultima.encontrada
+      ? `Clave encontrada en ${ultima.tiempo.toFixed(1)} s con 4 procesos: es DÉBIL. El bloqueo tras 3 fallos es lo que la protege.`
+      : `La clave no está entre las ${ultima.codigos} combinaciones de hasta ${a.longitud} símbolos: resiste este ataque.`;
+  }
+}
+
+document.getElementById("auditar").addEventListener("click", async () => {
+  await pedir("/api/auditar", { method: "POST" });
+  actualizarAuditoria();
+});
+
+function refrescar() {
+  actualizarIntentos().catch(() => {});
+  actualizarAuditoria().catch(() => {});
+}
+refrescar();
+setInterval(refrescar, 2000);
+</script>
+</body>
+</html>
